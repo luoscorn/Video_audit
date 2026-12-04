@@ -26,6 +26,7 @@ class VideoAuditTask(Base):
     task_status = Column(Integer, default=0, nullable=False, comment="任务状态：0-已接收 1-进行中 2-已完成 3-异常")
     audit_type = Column(String(255), nullable=False, comment="审核类型")
     oss_url = Column(String(255), nullable=False, comment="oss地址")
+    error_message = Column(Text, comment="异常信息 任务失败时写入")
     create_time = Column(DateTime, default=func.now(), comment="任务创建时间")
     update_time = Column(DateTime, default=func.now(), onupdate=func.now(), comment="任务更新时间")
 

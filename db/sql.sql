@@ -3,6 +3,7 @@ create table video_audit_task(
     task_status tinyint unsigned default 0 not null comment '任务状态：0-已接收 1-进行中 2-已完成 3-异常',
     audit_type varchar(255) not null comment '审核类型',
     oss_url varchar(255) not null comment 'oss地址',
+    error_message text null comment '异常信息 任务失败时写入',
     create_time  timestamp default CURRENT_TIMESTAMP null comment '任务创建时间  服务器时间',
     update_time  timestamp default CURRENT_TIMESTAMP null on update CURRENT_TIMESTAMP
 );

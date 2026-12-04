@@ -16,6 +16,9 @@ logger = logging.getLogger(__name__)
 # 千问 OpenAI 兼容端点
 _BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 
+_client: Optional[OpenAI] = None
+_use_fallback_key = False
+
 # 音频 MIME 映射（ffmpeg 抽出的音频统一为 mp3）
 _MIME_BY_SUFFIX = {
     ".mp3": "audio/mpeg",
@@ -43,11 +46,33 @@ def build_asr_context(audit_type: str, texts: list[str]) -> str:
 
 
 def _get_client() -> OpenAI:
-    """获取 OpenAI 兼容的千问客户端"""
-    return OpenAI(
-        api_key=settings.QWEN_API_KEY_1,
-        base_url=_BASE_URL,
-    )
+    """获取进程内复用的千问客户端"""
+    global _client
+    if _client is None:
+        keys = [settings.QWEN_API_KEY_1, settings.QWEN_API_KEY_2]
+        if _use_fallback_key:
+            keys.reverse()
+        key = next((k for k in keys if k), None)
+        if not key:
+            raise RuntimeError("未配置千问 API key")
+        _client = OpenAI(
+            api_key=key,
+            base_url=_BASE_URL,
+        )
+    return _client
+
+
+def reset_client_on_auth_failure() -> bool:
+    """401 认证失败时切换到备用 key 并重建客户端 返回是否成功切换"""
+    global _client, _use_fallback_key
+    if _use_fallback_key:
+        return False
+    if not settings.QWEN_API_KEY_2:
+        return False
+    _use_fallback_key = True
+    _client = None
+    logger.warning("[ASRClient] API key 认证失败 已切换到备用 key")
+    return True
 
 
 def _extract_text(content) -> str:

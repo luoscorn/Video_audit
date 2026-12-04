@@ -37,11 +37,14 @@ async def init_db():
     await _ensure_columns()
 
 
-_RULE_NEW_COLUMNS = {
+_TABLE_NEW_COLUMNS = {
     # 表名 -> {列名: (期望的列定义, 期望的 data_type)}
     # 注意: DDL 文本里不能出现百分号字面量
     # asyncmy 的 mogrify 用 `args is not None` 判断, 无参语句收到空元组仍会走 Python 的 % 格式化
     # 会抛 TypeError: not enough arguments for format string
+    "video_audit_task": {
+        "error_message": ("text null comment '异常信息 任务失败时写入'", "text"),
+    },
     "score_rule_set": {
         "dimension": ("varchar(64) null comment '一级维度 填写后统一覆盖各评分项的维度'", "varchar"),
         "full_score": ("decimal(6,2) null comment '类目打分总分 用于校验评分项分值合计'", "decimal"),
@@ -63,7 +66,7 @@ async def _ensure_columns():
     if engine.dialect.name != "mysql":
         return
     async with engine.begin() as conn:
-        for table, columns in _RULE_NEW_COLUMNS.items():
+        for table, columns in _TABLE_NEW_COLUMNS.items():
             for column, (ddl, expected_type) in columns.items():
                 existing = await conn.exec_driver_sql(
                     "select data_type from information_schema.columns "
@@ -108,6 +111,26 @@ async def update_task_status(session: AsyncSession, task_id: int, status: int) -
     """更新任务状态"""
     await session.execute(
         update(VideoAuditTask).where(VideoAuditTask.id == task_id).values(task_status=status)
+    )
+    await session.commit()
+
+
+async def update_task_failure(session: AsyncSession, task_id: int, error_message: str) -> None:
+    """更新任务状态为异常并记录错误信息"""
+    await session.execute(
+        update(VideoAuditTask)
+        .where(VideoAuditTask.id == task_id)
+        .values(task_status=3, error_message=error_message)
+    )
+    await session.commit()
+
+
+async def clear_task_error(session: AsyncSession, task_id: int) -> None:
+    """清空任务的异常信息"""
+    await session.execute(
+        update(VideoAuditTask)
+        .where(VideoAuditTask.id == task_id)
+        .values(error_message=None)
     )
     await session.commit()
 

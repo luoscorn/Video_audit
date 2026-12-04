@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.input import TASK_STATUS_DESC, CreateTaskReq, PageQuery
 from db.db import (
+    clear_task_error,
     create_video_audit_task,
     get_session,
     get_task,
@@ -44,6 +45,7 @@ def _task_to_dict(task) -> dict:
         "task_status_desc": TASK_STATUS_DESC.get(task.task_status, "未知"),
         "audit_type": task.audit_type,
         "oss_url": task.oss_url,
+        "error_message": task.error_message,
         "create_time": _format_datetime(task.create_time),
         "update_time": _format_datetime(task.update_time),
     }
@@ -106,6 +108,7 @@ async def retry_task(
     # worker 要求任务状态为 0 才会执行 异常任务先重置
     if task.task_status == 3:
         await update_task_status(session, task_id, 0)
+        await clear_task_error(session, task_id)
     background_tasks.add_task(process_audit_task, task_id)
     return {"code": 0, "msg": "success", "data": {"task_id": task_id, "task_status": 0}}
 

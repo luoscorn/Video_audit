@@ -9,22 +9,26 @@ import time
 
 from db.db import (
     AsyncSessionLocal,
+    clear_task_error,
     get_orphan_task_ids,
     get_task,
     reset_task_status,
     save_audit_result,
+    update_task_failure,
     update_task_status,
 )
 from services.qwen_client import (
     arbitrate_conflicts,
     demote_contradicted_full_marks,
     extract_facts,
+    reset_client_on_auth_failure as reset_vl_key,
     rewrite_summary,
     score_video,
     score_video_with_rubric,
     verify_facts,
     vote_deducted_items,
 )
+from services.asr_client import reset_client_on_auth_failure as reset_asr_key
 from services.asr_client import build_asr_context
 from services.media_evidence import prepare_evidence
 from services.supplement import pose_probe_rescore, supplement_rescore
@@ -70,13 +74,21 @@ def _spawn(coro) -> asyncio.Task:
 
 
 def _is_input_rejected(exc: Exception) -> bool:
-    """判断失败是否由“关键帧输入被模型拒绝”引起 限流/超时/鉴权/欠费类错误保留证据重试"""
+    """判断失败是否由"关键帧输入被模型拒绝"引起 限流/超时/鉴权/欠费类错误保留证据重试"""
     message = str(exc).lower()
     if any(keyword in message for keyword in _NON_INPUT_400_KEYWORDS):
         return False
     if getattr(exc, "status_code", None) == 400:
         return True
     return any(keyword in message for keyword in _INPUT_REJECT_KEYWORDS)
+
+
+def _is_auth_error(exc: Exception) -> bool:
+    """判断异常是否为 API key 认证失败(401)"""
+    if getattr(exc, "status_code", None) == 401:
+        return True
+    msg = str(exc).lower()
+    return "invalid_api_key" in msg or "incorrect api key" in msg
 
 
 def _extract_object_key(oss_path: str) -> str:
@@ -273,6 +285,8 @@ async def _process_audit_task(task_id: int) -> None:
                 except Exception as exc:
                     last_error = exc
                     logger.warning("[Worker]   AI 打分失败(第%d/%d次): %s", attempt, _MAX_RETRIES, exc)
+                    if _is_auth_error(exc) and reset_vl_key():
+                        reset_asr_key()
                     if evidence is not None and _is_input_rejected(exc):
                         # 仅当关键帧输入被拒时才回退整段视频 限流/超时保留证据重试
                         evidence = None
@@ -530,7 +544,7 @@ async def _process_audit_task(task_id: int) -> None:
             logger.error("[Worker] 任务异常 task_id=%d  耗时=%.1fs  错误: %s", task_id, elapsed, e)
             logger.exception("[Worker] 任务处理异常 task_id=%d", task_id)
             try:
-                await update_task_status(session, task_id, 3)
+                await update_task_failure(session, task_id, str(e)[:2000])
                 logger.info("[Worker]   状态更新: → 异常(3)")
             except Exception:
                 logger.exception("[Worker] 更新异常状态失败 task_id=%d", task_id)
