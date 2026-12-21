@@ -59,6 +59,14 @@ class ScoreReportTest(unittest.TestCase):
         self.assertIn("⑤ 无名指支点（扣0.1分）：支点偶有悬空", report)
         self.assertTrue(report.endswith(ENCOURAGEMENTS[1]))
 
+    def test_long_point_is_shortened_in_template_but_kept_in_deductions(self):
+        point = "口镜牵拉口角，按右上→左上→左下→右下象限顺序行全口牙检查。"
+        items = [_item("②", point, 0.15, 0.2, "顺序略有停顿")]
+        report = build_score_report(self._result("B", 0.15, items), seed=1)
+        self.assertIn("在口镜牵拉口角方面还有提升空间", report)
+        # 扣分项列表仍保留完整评分点原文 不能为了排版漏掉内容
+        self.assertIn(f"② {point}（扣0.05分）：顺序略有停顿", report)
+
     def test_grade_c_report_encourages_without_discouragement(self):
         items = [_item("①", "选用5号镰形探针", 0.1, 0.2, "器械选择错误")]
         report = build_score_report(self._result("C", 0.1, items), seed=3)

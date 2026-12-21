@@ -30,7 +30,7 @@ _GRADE_TEMPLATES = {
     ),
     "B": (
         "同学你好！本次技能操作考核评定为B级（{score}分）。你已经掌握了该项操作的"
-        "基本流程和关键步骤，{highlight}完成得较好，说明前期练习是有成效的。在"
+        "基本流程和关键步骤，在{highlight}方面完成得较好，说明前期练习是有成效的。在"
         "{improve}方面还有提升空间，建议对照评分标准再梳理一遍流程，重点练习容易"
         "遗漏的环节。你的基础不错，再细心一些、多练几遍，一定能做得更规范，加油！"
     ),
@@ -51,10 +51,19 @@ _GRADE_TEMPLATES = {
 }
 
 _PUNCT_TAIL_RE = re.compile(r"[。；;，,、.!！?？\s]+$")
+_CLAUSE_SPLIT_RE = re.compile(r"[，,。；;：:（(]")
 
 
 def _clean_point(text) -> str:
     return _PUNCT_TAIL_RE.sub("", str(text or "").strip())
+
+
+def _short_label(text, limit: int = 16) -> str:
+    """话术里用于概括点名的短标签: 取第一个短句 避免把整段判定依据塞进模板"""
+    clause = _CLAUSE_SPLIT_RE.split(_clean_point(text))[0].strip()
+    if len(clause) > limit:
+        clause = clause[:limit]
+    return clause
 
 
 def _fmt_score(value) -> str:
@@ -116,7 +125,7 @@ def _highlights(result: dict, limit: int = 3) -> str:
             continue
         if full <= 0 or score < full - 0.01:
             continue
-        point = _clean_point(item.get("point"))
+        point = _short_label(item.get("point"))
         if point:
             picked.append(point)
         if len(picked) >= limit:
@@ -128,7 +137,7 @@ def _improvements(deductions: list[dict], limit: int = 3) -> str:
     """从扣分项里挑出需要提升的环节"""
     picked = []
     for deduction in deductions:
-        point = _clean_point(deduction.get("point") or deduction.get("item"))
+        point = _short_label(deduction.get("point") or deduction.get("item"))
         if point and point not in picked:
             picked.append(point)
         if len(picked) >= limit:
