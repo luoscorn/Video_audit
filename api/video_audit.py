@@ -146,11 +146,16 @@ async def get_task_result(
         fallback_count = sum(
             1 for item in items if isinstance(item, dict) and item.get("fallback")
         )
-        # 历史结果可能未写入等级 按当前规则现算一次 保证前端总能拿到判定
+        # 按当前等级标准现算一次 历史结果里按旧边界存的等级也不会与新标准矛盾
         grade = evaluate_grade(rj)
-        grade_value = rj.get("grade", grade["grade"])
-        score_rate = rj.get("score_rate", grade["score_rate"])
-        grade_reason = rj.get("grade_reason", grade["grade_reason"])
+        if rj.get("grade") == "D" or grade["grade"] == "D":
+            grade_value = rj.get("grade") or grade["grade"]
+            score_rate = rj.get("score_rate", grade["score_rate"])
+            grade_reason = rj.get("grade_reason", grade["grade_reason"])
+        else:
+            grade_value = grade["grade"]
+            score_rate = grade["score_rate"]
+            grade_reason = grade["grade_reason"]
         # 扣分项以最终评分项为准 结构化结果按 items 现算 保证显示完整不漏项
         if items:
             deductions = deductions_from_items(items)

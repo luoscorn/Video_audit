@@ -192,8 +192,13 @@ def build_score_report(result: dict, seed: Optional[int] = None) -> str:
     if score is None:
         score = result.get("score")
     if score is None:
-        score = result.get("score_rate")
-        if score is not None:
+        rate = result.get("score_rate")
+        full = result.get("full_score")
+        if rate is not None and full:
+            score = round(float(full) * float(rate) / 100, 2)
+        elif rate is not None:
+            score = rate
+        else:
             score = 0
 
     highlight = _highlights(result) or "各项基本操作"

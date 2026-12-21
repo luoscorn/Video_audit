@@ -22,7 +22,7 @@ except ImportError:      # 镜像未重建(缺 Pillow)时退化为不压缩 不�
 from config import settings
 from services.media_evidence import VideoEvidence, frames_payload
 from utils.oss_client import get_object_url
-from utils.score_rubric import RubricItem
+from utils.score_rubric import RubricItem, parse_oral_visual_weight
 
 logger = logging.getLogger(__name__)
 
@@ -335,15 +335,58 @@ def _contradicts_full_mark(score: float, reason: str, full_score: float) -> bool
     return bool(_REASON_VERDICT_FAIL_RE.search(reason or ""))
 
 
-def _align_score_with_reason(score: float, reason: str, full_score: float) -> tuple[float, bool]:
-    """reason 已写明达成时 把打折的分数提回满分
+# 口述视觉权重同时含两类份额时 只达成其中一类只能拿对应份额 判定里却写「达标」也不能抬成满分
+_REASON_ORAL_MISSING_RE = re.compile(
+    r"口述(?:未|没有|无).{0,6}(?:提及|交代|说明|描述|提到|做到|完成|达成|出现)|"
+    r"(?:未|没有|无)口述|口述(?:简略|缺失|不足|未执行|未完成|未达成|无法确认)|"
+    r"(?:仅|只)(?:视觉|画面)(?:达成|可见)?|只有(?:视觉|画面)"
+)
+_REASON_VISUAL_MISSING_RE = re.compile(
+    r"(?:画面|视觉|视频)(?:未|没有|无).{0,8}(?:拍到|呈现|显示|看到|出现|做到|完成|达成|证据)|"
+    r"(?:未|没有)拍到.{0,6}(?:画面|动作)|"
+    r"(?:仅|只)(?:口述|语音)|只有(?:口述|语音)|"
+    r"(?:画面|视觉)(?:缺失|无相关动作|不可见)"
+)
 
-    模型常把结论写成「视觉达成、口述也把要素说清」 手却只填了满分×视觉份额
-    分数只由 score 字段表达 结论与分数打架时必须让分数服从结论
+
+def _align_score_with_reason(
+    score: float,
+    reason: str,
+    full_score: float,
+    oral_share: Optional[float] = None,
+    visual_share: Optional[float] = None,
+) -> tuple[float, bool]:
+    """按 reason 与口述视觉权重对齐分数
+
+    - 权重分列口述与视觉时: 只达成其中一类只能拿对应份额 即使理由写了「达标」也压回份额上限；
+      两类都达成时再把打折的分数提回满分
+    - 未填权重或权重只归单类时: 任一来源达成即可给满分 按理由把打折分数提回满分
 
     :return: (分数, 是否修正)
     """
-    if full_score <= 0 or not reason or score >= full_score - 0.001:
+    if full_score <= 0 or not reason:
+        return score, False
+    has_split_weight = (
+        oral_share is not None
+        and visual_share is not None
+        and 0 < oral_share < 1
+        and 0 < visual_share < 1
+    )
+    if has_split_weight:
+        oral_missing = bool(_REASON_ORAL_MISSING_RE.search(reason))
+        visual_missing = bool(_REASON_VISUAL_MISSING_RE.search(reason))
+        cap = None
+        if oral_missing and visual_missing:
+            cap = 0.0
+        elif oral_missing:
+            cap = round(float(full_score) * visual_share, 2)
+        elif visual_missing:
+            cap = round(float(full_score) * oral_share, 2)
+        if cap is not None and cap < full_score - 0.001:
+            if score > cap + 0.001:
+                return cap, True
+            return score, False
+    if score >= full_score - 0.001:
         return score, False
     if _REASON_FAIL_MARK_RE.search(reason) or _REASON_HEDGE_RE.search(reason):
         return score, False
@@ -1074,10 +1117,15 @@ def _assemble_result(
         # reason 已经写明各方证据均达成时 分数不能还按份额打折
         # 判定用未截断全文 展示才用截断后的
         verdict = _verdict_text(raw_reason) or reason
-        score, promoted = _align_score_with_reason(score, verdict, float(rubric.score))
-        if promoted:
+        shares = parse_oral_visual_weight(rubric.oral_visual_weight)
+        score, aligned = _align_score_with_reason(
+            score, verdict, float(rubric.score),
+            oral_share=shares[0] if shares else None,
+            visual_share=shares[1] if shares else None,
+        )
+        if aligned:
             logger.info(
-                "评分项 %s reason 已判定达成 分数由 %.2f 提升至 %.2f",
+                "评分项 %s 按结论与口述视觉权重对齐 分数由 %.2f 调整为 %.2f",
                 rubric.number, float(raw_item.get("score") or 0), score,
             )
 
@@ -1504,10 +1552,13 @@ def vote_deducted_items(
             continue
         # 每一票先按它的 reason 对齐再排序 否则结论说达标、分数填打折值的票会被当成低分票
         def _aligned_vote(entry: dict) -> float:
+            shares = parse_oral_visual_weight(item.oral_visual_weight)
             score, _ = _align_score_with_reason(
                 float(entry.get("score") or 0),
                 _clean_reason(str(entry.get("reason") or "")),
                 float(item.score),
+                oral_share=shares[0] if shares else None,
+                visual_share=shares[1] if shares else None,
             )
             return score
 
@@ -1691,7 +1742,12 @@ def arbitrate_conflicts(
                 continue
             reason = _clean_reason(str(entry.get("reason") or ""))
             bounded = round(max(0.0, min(float(item.score), float(entry.get("score") or 0))), 2)
-            score, _ = _align_score_with_reason(bounded, reason, float(item.score))
+            shares = parse_oral_visual_weight(item.oral_visual_weight)
+            score, _ = _align_score_with_reason(
+                bounded, reason, float(item.score),
+                oral_share=shares[0] if shares else None,
+                visual_share=shares[1] if shares else None,
+            )
             old = float(entries[number].get("score") or 0)
             # 仲裁只负责把被判 0 的那一项抬上来 不能反过来把已给分的项压回去
             # 实测补证用窗口内 1 秒密帧认出左手持口镜给到 0.15 仲裁拿首轮稀疏关键帧重判又写成「未见」
@@ -1881,7 +1937,12 @@ def _parse_supplement(raw_text: str, check_items: list[dict]) -> list[dict]:
         clear = _as_bool(raw.get("clear"))
         # 复核结论说达成时 同样不能让分数停在打折值 只有 clear=false 保留原分时不计
         if clear:
-            bounded, _ = _align_score_with_reason(bounded, verdict, full)
+            shares = parse_oral_visual_weight(item.get("weight", ""))
+            bounded, _ = _align_score_with_reason(
+                bounded, verdict, full,
+                oral_share=shares[0] if shares else None,
+                visual_share=shares[1] if shares else None,
+            )
         # clear=true 必须写出片段中的具体画面 没写或结论与满分相反时这次改判不可信 按看不清处理
         # 否则分数改了 reason 却留着上一轮「未执行」 冲突检测读到的仍是旧结论
         if clear and (not clean or _contradicts_full_mark(bounded, verdict, full)):

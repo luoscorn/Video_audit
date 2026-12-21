@@ -112,6 +112,40 @@ class AlignScoreWithReasonTest(unittest.TestCase):
         self.assertEqual(q._align_score_with_reason(0.2, "合计达标", 0.2), (0.2, False))
         self.assertEqual(q._align_score_with_reason(0.16, "", 0.2), (0.16, False))
 
+    def test_split_weight_visual_only_caps_at_visual_share(self):
+        # 权重 口述20% 视觉80%，理由写口述简略却打了满分 按视觉份额压回 0.16
+        score, changed = q._align_score_with_reason(
+            0.2, "视觉达成，口述简略，达标", 0.2, oral_share=0.2, visual_share=0.8
+        )
+        self.assertTrue(changed)
+        self.assertEqual(score, 0.16)
+        score, changed = q._align_score_with_reason(
+            0.2, "画面可见动作，口述未提及，达标", 0.2, oral_share=0.2, visual_share=0.8
+        )
+        self.assertEqual((score, changed), (0.16, True))
+
+    def test_split_weight_oral_only_caps_at_oral_share(self):
+        score, changed = q._align_score_with_reason(
+            0.2, "口述完整，画面未拍到该动作，达标", 0.2, oral_share=0.2, visual_share=0.8
+        )
+        self.assertTrue(changed)
+        self.assertEqual(score, 0.04)
+
+    def test_split_weight_both_sources_done_promotes(self):
+        score, changed = q._align_score_with_reason(
+            0.16, "画面与口述均达成，合计达标", 0.2, oral_share=0.2, visual_share=0.8
+        )
+        self.assertTrue(changed)
+        self.assertEqual(score, 0.2)
+
+    def test_pure_visual_weight_does_not_require_oral(self):
+        # 权重只归视觉时 口述未提及不妨碍给满分
+        score, changed = q._align_score_with_reason(
+            0.16, "口述未提及，画面清晰可见动作，达标", 0.2, oral_share=0.0, visual_share=1.0
+        )
+        self.assertTrue(changed)
+        self.assertEqual(score, 0.2)
+
     def test_assemble_applies_promotion(self):
         result, _ = q._assemble_result(
             [
@@ -322,6 +356,22 @@ class AssembleResultTest(unittest.TestCase):
             [{"number": "①", "score": 9}, {"number": "②", "score": -3}], "", _items()
         )
         self.assertEqual([i["score"] for i in result["items"]], [0.5, 0.0])
+
+    def test_split_weight_caps_single_source_despite_done_word(self):
+        rubric = [
+            RubricItem(
+                dimension="基本", number="①", point="口述与画面结合项", evidence="",
+                score=0.2, oral_visual_weight="口述20% 视觉80%",
+            )
+        ]
+        result, _ = q._assemble_result(
+            [{"number": "①", "score": 0.2, "reason": "视觉达成，口述简略，达标"}],
+            "",
+            rubric,
+        )
+        self.assertEqual(result["items"][0]["score"], 0.16)
+        self.assertEqual(result["total_score"], 0.16)
+        self.assertEqual(result["deductions"][0]["deduct_score"], 0.04)
 
 
 class FinalizeResultTest(unittest.TestCase):

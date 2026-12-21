@@ -87,6 +87,13 @@ class ScoreReportTest(unittest.TestCase):
         self.assertIn("成绩正在复核中", report)
         self.assertTrue(report.endswith(ENCOURAGEMENTS[0]))
 
+    def test_incomplete_grade_score_falls_back_to_rate_and_full(self):
+        report = build_score_report(
+            {"grade": "D", "score_rate": 50, "full_score": 2, "items": [_item("①", "操作", 1, 2, "证据不足")]},
+            seed=1,
+        )
+        self.assertIn("当前得分1分", report)
+
     def test_legacy_text_deductions_are_kept(self):
         result = {
             "grade": "B",
