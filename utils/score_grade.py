@@ -3,7 +3,7 @@
 # @File    : score_grade.py
 """结果等级判定 — 按得分百分率给出 A/B/C，评分数据不完整或证据不足时给 D"""
 
-# A 档要求百分率严格大于 80，B 档严格大于 60，其余为 C
+# A 档 80 分及以上，B 档 60-79 分，C 档 60 分以下
 GRADE_A_MIN_RATE = 80.0
 GRADE_B_MIN_RATE = 60.0
 
@@ -37,7 +37,7 @@ def evaluate_grade(result: dict, expected_items: int | None = None) -> dict:
     """
     按「得分 / 满分」的百分率判定等级
 
-    A: 百分率 > 80，B: 百分率 > 60，C: 百分率 <= 60
+    A: 百分率 >= 80，B: 60 <= 百分率 < 80，C: 百分率 < 60
     D: 评分数据不完整（缺满分、缺得分、评分项缺失）或过半评分项是兜底分时不参与评级
 
     :param result: 打分结果 dict，需含 full_score / total_score，结构化模式含 items
@@ -70,9 +70,9 @@ def evaluate_grade(result: dict, expected_items: int | None = None) -> dict:
             rate,
         )
 
-    if rate > GRADE_A_MIN_RATE:
+    if rate >= GRADE_A_MIN_RATE:
         grade = "A"
-    elif rate > GRADE_B_MIN_RATE:
+    elif rate >= GRADE_B_MIN_RATE:
         grade = "B"
     else:
         grade = "C"

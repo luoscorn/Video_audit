@@ -20,6 +20,7 @@ from config import settings
 from services.media_evidence import VideoEvidence, cut_clip
 from services.qwen_client import is_pose_item, probe_pose_item, rescore_with_clips
 from utils.oss_client import delete_object, get_object_url, upload_file
+from utils.score_rubric import parse_oral_visual_weight
 
 logger = logging.getLogger(__name__)
 
@@ -303,13 +304,18 @@ def _pose_candidates(result: dict, rubric_items: list) -> list[dict]:
             continue
         rubric = rubric_by_number.get(item["number"])
         weight = str(getattr(rubric, "oral_visual_weight", "") or "")
-        if "口述" in weight:
+        shares = parse_oral_visual_weight(weight)
+        if shares is not None:
+            if shares[0] > 0:
+                continue
+        elif "口述" in weight:
             continue
         picked.append({
             "number": item["number"],
             "point": item["point"],
             "evidence": rubric.evidence if rubric else "",
             "remark": rubric.remark if rubric else "",
+            "weight": weight,
             "full_score": full,
             "time": item.get("time", ""),
         })

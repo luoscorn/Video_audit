@@ -1095,6 +1095,23 @@ class PromptPolicyTest(unittest.TestCase):
         # 139 的 summary 写「未使用口镜牵拉口角 左手未持口镜」 而第 4 项已判满分
         self.assertIn("summary 不得与 items 明细相反", q._SCORING_POLICY)
 
+    def test_summary_tone_is_encouraging(self):
+        # 新要求: 评分报告话术以肯定、鼓励为主
+        self.assertIn("以肯定、鼓励为主", q._SCORING_POLICY)
+        self.assertNotIn("不使用表扬、鼓励式表述", q._SCORING_POLICY)
+        self.assertIn("以肯定、鼓励为主", q._RUBRIC_OUTPUT_FORMAT)
+
+    def test_weight_formula_is_explicit(self):
+        # 口述视觉权重按单类份额占总权重折算 不得颠倒或按单类给满分
+        self.assertIn("该类权重占总权重", q._SCORING_POLICY)
+        self.assertIn("不得颠倒两类份额", q._SCORING_POLICY)
+        self.assertIn("两类都达成才按满分给", q._EVIDENCE_NOTE)
+
+    def test_pose_rule_does_not_override_visual_weight(self):
+        text = q._scoring_policy("① 无名指支点稳定")
+        self.assertIn("不得改变第 4 条的口述视觉权重", text)
+        self.assertIn("不得直接给满分", text)
+
 
 class PoseProbePromptTest(unittest.TestCase):
     """姿态类项单问一次: 需要压掉整份规则与其他项的干扰"""

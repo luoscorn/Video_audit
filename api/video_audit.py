@@ -19,6 +19,7 @@ from db.db import (
 )
 from services.audit_worker import process_audit_task
 from utils.score_grade import evaluate_grade
+from utils.score_report import build_score_report, deductions_from_items, pick_encouragement
 
 logger = logging.getLogger(__name__)
 
@@ -147,21 +148,39 @@ async def get_task_result(
         )
         # 历史结果可能未写入等级 按当前规则现算一次 保证前端总能拿到判定
         grade = evaluate_grade(rj)
+        grade_value = rj.get("grade", grade["grade"])
+        score_rate = rj.get("score_rate", grade["score_rate"])
+        grade_reason = rj.get("grade_reason", grade["grade_reason"])
+        # 扣分项以最终评分项为准 结构化结果按 items 现算 保证显示完整不漏项
+        if items:
+            deductions = deductions_from_items(items)
+        else:
+            stored = rj.get("deductions")
+            deductions = [d for d in stored if isinstance(d, dict)] if isinstance(stored, list) else []
+        report = rj.get("report")
+        if not report:
+            report_source = dict(rj)
+            report_source["grade"] = grade_value
+            report_source["score_rate"] = score_rate
+            report = build_score_report(report_source, seed=task_id)
+        encouragement = rj.get("encouragement") or pick_encouragement(task_id)
         result_data = {
             "id": result.id,
             "score": _score_to_float(result.score),
             "full_score": rj.get("full_score"),
             "total_score": rj.get("total_score"),
-            "score_rate": rj.get("score_rate", grade["score_rate"]),
-            "grade": rj.get("grade", grade["grade"]),
-            "grade_reason": rj.get("grade_reason", grade["grade_reason"]),
-            "deductions": rj.get("deductions", []),
-            "deduction_count": len(rj.get("deductions", [])),
+            "score_rate": score_rate,
+            "grade": grade_value,
+            "grade_reason": grade_reason,
+            "deductions": deductions,
+            "deduction_count": len(deductions),
             "scoring_mode": rj.get("scoring_mode", "text"),
             "items": items,
             "fallback_count": fallback_count,
             "supplement": rj.get("supplement"),
             "summary": rj.get("summary", ""),
+            "report": report,
+            "encouragement": encouragement,
             "create_time": _format_datetime(result.create_time),
             "update_time": _format_datetime(result.update_time),
         }

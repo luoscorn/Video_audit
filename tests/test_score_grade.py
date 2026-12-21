@@ -14,10 +14,12 @@ def _items(count: int, fallback: int = 0) -> list[dict]:
 
 
 class GradeBoundaryTest(unittest.TestCase):
-    def test_rate_boundaries_are_strict(self):
-        # 80% 不算 A，60% 不算 B
-        self.assertEqual(evaluate_grade({"full_score": 10, "total_score": 8})["grade"], "B")
-        self.assertEqual(evaluate_grade({"full_score": 10, "total_score": 6})["grade"], "C")
+    def test_rate_boundaries_match_report_standard(self):
+        # A 80分以上(含80) B 60-79分 C 60分以下
+        self.assertEqual(evaluate_grade({"full_score": 10, "total_score": 8})["grade"], "A")
+        self.assertEqual(evaluate_grade({"full_score": 10, "total_score": 7.99})["grade"], "B")
+        self.assertEqual(evaluate_grade({"full_score": 10, "total_score": 6})["grade"], "B")
+        self.assertEqual(evaluate_grade({"full_score": 10, "total_score": 5.99})["grade"], "C")
         self.assertEqual(evaluate_grade({"full_score": 10, "total_score": 8.01})["grade"], "A")
 
     def test_missing_scores_are_incomplete(self):

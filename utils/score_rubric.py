@@ -4,9 +4,11 @@
 """xlsx 评分标准 → 结构化评分项"""
 
 import logging
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Optional
 
 from openpyxl import load_workbook
 
@@ -54,6 +56,46 @@ class RubricItem:
         """全部操作图片 去空行与重复项 保持录入顺序"""
         refs = [line.strip() for line in (self.image_refs or "").splitlines()]
         return list(dict.fromkeys(ref for ref in refs if ref))
+
+
+def _extract_weight_part(text: str, label: str) -> Optional[tuple[float, bool]]:
+    """从权重文本中提取某个来源的数值与是否带百分号"""
+    match = re.search(rf"{label}[^0-9%]{{0,8}}(\d+(?:\.\d+)?)\s*(%?)", text or "")
+    if match is None:
+        return None
+    return float(match.group(1)), bool(match.group(2))
+
+
+def parse_oral_visual_weight(weight: str) -> Optional[tuple[float, float]]:
+    """解析口述视觉权重 返回归一化后的 (口述份额, 视觉份额)
+
+    支持「口述X% 视觉Y%」「口述:视觉=X:Y」「视觉100%」「口述100%」等常见写法
+    :return: 份额合计为 1 的二元组；留空或无法解析返回 None
+    """
+    text = str(weight or "").strip()
+    if not text:
+        return None
+    # 比例写法: 口述:视觉=3:7 / 口述视觉=3:7
+    ratio = re.search(
+        r"口述\s*[:：]?\s*视觉\s*[=＝:：]?\s*(\d+(?:\.\d+)?)\s*[:：/]\s*(\d+(?:\.\d+)?)",
+        text,
+    )
+    if ratio is not None:
+        oral_value, visual_value = float(ratio.group(1)), float(ratio.group(2))
+        total = oral_value + visual_value
+        if total <= 0:
+            return None
+        return round(oral_value / total, 4), round(visual_value / total, 4)
+    oral = _extract_weight_part(text, "口述")
+    visual = _extract_weight_part(text, "视觉")
+    if oral is None and visual is None:
+        return None
+    oral_value = oral[0] if oral is not None else 0.0
+    visual_value = visual[0] if visual is not None else 0.0
+    total = oral_value + visual_value
+    if total <= 0:
+        return None
+    return round(oral_value / total, 4), round(visual_value / total, 4)
 
 
 # 解析结果缓存: audit_type -> (写入时间, 评分项)

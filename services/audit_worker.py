@@ -34,6 +34,7 @@ from services.media_evidence import prepare_evidence
 from services.supplement import pose_probe_rescore, supplement_rescore
 from utils.audit_type import AuditType
 from utils.score_grade import attach_grade
+from utils.score_report import build_score_report, deductions_from_items, pick_encouragement
 from utils.score_rules import load_rule_bundle
 from utils.oss_client import get_object_url
 from config import settings
@@ -485,6 +486,9 @@ async def _process_audit_task(task_id: int) -> None:
                 except Exception as exc:
                     logger.warning("[Worker]   摘要重写失败 保留首轮摘要: %s", exc)
 
+            # 扣分项按最终评分项完整重算 保证报告与接口展示不漏项
+            if isinstance(result.get("items"), list) and result["items"]:
+                result["deductions"] = deductions_from_items(result["items"])
             total_score = result.get("total_score", 0)
             full_score = result.get("full_score", 0)
             deductions = result.get("deductions", [])
@@ -507,7 +511,7 @@ async def _process_audit_task(task_id: int) -> None:
             # 记录本次打分使用的规则来源与版本 便于事后追溯
             result["rule_set"] = bundle.meta
 
-            # 按得分百分率给出等级 A(>80) / B(>60) / C / D(评分数据不完整)
+            # 按得分百分率给出等级 A(>=80) / B(60~79) / C(<60) / D(评分数据不完整)
             attach_grade(result, len(rubric_items) if rubric_items else None)
             logger.info(
                 "[Worker]   等级判定: %s 百分率=%s%s",
@@ -515,6 +519,9 @@ async def _process_audit_task(task_id: int) -> None:
                 result.get("score_rate"),
                 f" ({result['grade_reason']})" if result.get("grade_reason") else "",
             )
+            # 评分报告话术：以肯定、鼓励为主，完整列出扣分项并附带轮换鼓励语
+            result["encouragement"] = pick_encouragement(task_id)
+            result["report"] = build_score_report(result, seed=task_id)
 
             # 6. 保存结果 + 更新状态: 完成(同一事务 避免结果落库但状态卡在进行中)
             await save_audit_result(session, task_id, total_score, result, status=2)
